@@ -1,0 +1,13 @@
+{
+  "name": "webrtc-watchparty",
+  "version": "1.0.0",
+  "description": "All-in-one Kosmi & Hyperbeam style WebRTC watch party and virtual cloud browser",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "ws": "^8.18.0"
+  }
+}

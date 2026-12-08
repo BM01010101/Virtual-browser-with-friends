@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WebRTC Watch Party & Shared Browser</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app">
+    <main id="stage">
+      <header id="topbar">
+        <div class="brand">
+          <span class="dot"></span>
+          <h1>WatchParty</h1>
+          <span id="room-badge" class="badge">lobby</span>
+        </div>
+        <div class="room-actions">
+          <button id="btn-copy-link" class="secondary small">Copy Invite Link</button>
+        </div>
+      </header>
+
+      <div id="screen-container">
+        <video id="shared-screen" autoplay playsinline></video>
+        <div id="placeholder">
+          <h2>Nothing is streaming yet</h2>
+          <p>Share your screen with system audio, or launch the shared cloud browser for everyone to control together.</p>
+        </div>
+        <div id="mode-indicator" class="hidden"></div>
+      </div>
+
+      <div id="controls">
+        <button id="btn-share">Share Screen + Audio</button>
+        <button id="btn-browser" class="accent">Launch Shared Browser</button>
+        <button id="btn-mic" class="secondary">Join Voice (Mic)</button>
+        <button id="btn-stop" class="danger hidden">Stop Stream</button>
+      </div>
+    </main>
+
+    <aside id="sidebar">
+      <div class="sidebar-header">
+        <h3>Room Chat</h3>
+        <span id="peer-count">1 online</span>
+      </div>
+      <div id="chat-log"></div>
+      <form id="chat-form">
+        <input id="chat-input" placeholder="Send a message..." autocomplete="off" />
+        <button type="submit">Send</button>
+      </form>
+    </aside>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
