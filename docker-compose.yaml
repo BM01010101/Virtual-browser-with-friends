@@ -1,0 +1,30 @@
+version: "3.9"
+
+services:
+  web:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      - VIRTUAL_BROWSER_URL=http://virtual-browser:8080
+    depends_on:
+      - virtual-browser
+
+  virtual-browser:
+    build: ./virtual-browser
+    shm_size: "2gb" # Required for Chromium stability
+    ports:
+      - "8080:8080"
+      - "50000-50100:50000-50100/udp" # WebRTC media ports
+
+  coturn:
+    image: coturn/coturn:latest
+    network_mode: host
+    command:
+      - "-n"
+      - "--log-file=stdout"
+      - "--min-port=49152"
+      - "--max-port=49200"
+      - "--lt-cred-mech"
+      - "--user=party:supersecretpassword"
+      - "--realm=watchparty.local"
