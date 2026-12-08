@@ -67,6 +67,16 @@ wss.on('connection', (ws) => {
       room.set(clientId, ws);
     }
 
+    if (msg.type === 'chat' && currentRoom) {
+      const text = String(msg.text || '').slice(0, 500).trim();
+      if (!text) return;
+      rooms.get(currentRoom)?.forEach((peerWs) => {
+        if (peerWs.readyState === WebSocket.OPEN) {
+          peerWs.send(JSON.stringify({ type: 'chat', text, sender: clientId }));
+        }
+      });
+    }
+
     if (['offer', 'answer', 'ice-candidate'].includes(msg.type) && currentRoom) {
       const targetWs = rooms.get(currentRoom)?.get(msg.target);
       if (targetWs && targetWs.readyState === WebSocket.OPEN) {
