@@ -28,7 +28,8 @@ app.post('/api/virtual-browser/offer', async (req, res) => {
     const data = await response.json();
     res.json(data);
   } catch (err) {
-    console.error('Virtual browser proxy error:', err.message);
+    // Expected when the optional virtual-browser container is not deployed.
+    console.warn('Virtual browser not available:', err.message);
     res.status(502).json({
       error: 'Virtual browser container unreachable. Ensure docker compose is running.',
     });
