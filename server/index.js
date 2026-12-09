@@ -3,6 +3,12 @@ const http = require('http');
 const WebSocket = require('ws');
 const path = require('path');
 
+const {
+  registerAuthRoutes,
+  requirePageSession,
+  sessionFromRequest,
+} = require('./auth');
+
 const app = express();
 const server = http.createServer(app);
 const wss = new WebSocket.Server({ noServer: true });
@@ -10,9 +16,16 @@ const browserWss = new WebSocket.Server({ noServer: true });
 
 const PORT = process.env.PORT || 3000;
 const VIRTUAL_BROWSER_WS = process.env.VIRTUAL_BROWSER_WS || 'ws://localhost:8080/ws';
+const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 
-app.use(express.json());
-app.use(express.static(path.join(__dirname, '..', 'public')));
+app.use(express.json({ limit: '8kb' }));
+registerAuthRoutes(app);
+
+// Static assets are public, but the room page itself requires a session.
+app.use(express.static(PUBLIC_DIR, { index: false }));
+app.get('/', requirePageSession, (req, res) => {
+  res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
+});
 
 // Bridge a viewer to the virtual browser's screencast/input socket.
 function bridgeBrowser(client) {
@@ -46,17 +59,24 @@ function bridgeBrowser(client) {
 }
 
 server.on('upgrade', (req, socket, head) => {
+  const username = sessionFromRequest(req);
+  if (!username) {
+    socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+    socket.destroy();
+    return;
+  }
+
   if (req.url.startsWith('/api/virtual-browser/ws')) {
     browserWss.handleUpgrade(req, socket, head, bridgeBrowser);
   } else {
-    wss.handleUpgrade(req, socket, head, (client) => wss.emit('connection', client, req));
+    wss.handleUpgrade(req, socket, head, (client) => wss.emit('connection', client, username));
   }
 });
 
 // Map<roomId, Map<clientId, WebSocket>>
 const rooms = new Map();
 
-wss.on('connection', (ws) => {
+wss.on('connection', (ws, username) => {
   let currentRoom = null;
   const clientId = Math.random().toString(36).substring(2, 9);
 
@@ -78,7 +98,7 @@ wss.on('connection', (ws) => {
 
       room.forEach((peerWs) => {
         if (peerWs.readyState === WebSocket.OPEN) {
-          peerWs.send(JSON.stringify({ type: 'peer-joined', peerId: clientId }));
+          peerWs.send(JSON.stringify({ type: 'peer-joined', peerId: clientId, name: username }));
         }
       });
 
@@ -90,7 +110,7 @@ wss.on('connection', (ws) => {
       if (!text) return;
       rooms.get(currentRoom)?.forEach((peerWs) => {
         if (peerWs.readyState === WebSocket.OPEN) {
-          peerWs.send(JSON.stringify({ type: 'chat', text, sender: clientId }));
+          peerWs.send(JSON.stringify({ type: 'chat', text, sender: username }));
         }
       });
     }

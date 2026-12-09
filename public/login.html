@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sign in — WatchParty</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body class="auth-page">
+  <main class="auth-card">
+    <div class="brand">
+      <span class="dot"></span>
+      <h1>WatchParty</h1>
+    </div>
+    <p class="auth-subtitle">Watch together, share your screen and control a shared cloud browser.</p>
+
+    <div class="auth-tabs">
+      <button id="tab-signin" class="auth-tab active" type="button">Sign in</button>
+      <button id="tab-signup" class="auth-tab" type="button">Create account</button>
+    </div>
+
+    <form id="auth-form" autocomplete="on">
+      <label for="username">Username</label>
+      <input id="username" name="username" autocomplete="username" spellcheck="false" required />
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required />
+      <p id="auth-error" class="auth-error hidden"></p>
+      <button id="auth-submit" type="submit">Sign in</button>
+    </form>
+  </main>
+
+  <script src="login.js"></script>
+</body>
+</html>

@@ -16,16 +16,20 @@
           <span id="room-badge" class="badge">lobby</span>
         </div>
         <div class="room-actions">
+          <span id="user-chip" class="badge hidden"></span>
           <button id="btn-copy-link" class="secondary small">Copy Invite Link</button>
+          <button id="btn-logout" class="secondary small">Sign out</button>
         </div>
       </header>
 
       <div id="screen-container">
         <video id="shared-screen" autoplay playsinline></video>
         <canvas id="shared-canvas" class="hidden" width="1280" height="720" tabindex="0"></canvas>
+        <audio id="browser-audio" autoplay></audio>
         <form id="browser-bar" class="hidden">
           <input id="browser-url" placeholder="Enter a URL…" autocomplete="off" spellcheck="false" />
           <button type="submit">Go</button>
+          <button id="btn-mute" type="button" class="secondary">Sound: on</button>
         </form>
         <div id="placeholder">
           <h2>Nothing is streaming yet</h2>

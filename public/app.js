@@ -17,6 +17,8 @@ const btnBrowser = document.getElementById("btn-browser");
 const btnMic = document.getElementById("btn-mic");
 const btnStop = document.getElementById("btn-stop");
 const btnCopy = document.getElementById("btn-copy-link");
+const userChip = document.getElementById("user-chip");
+const btnLogout = document.getElementById("btn-logout");
 
 const ICE_SERVERS = [{ urls: "stun:stun.l.google.com:19302" }];
 
@@ -28,12 +30,39 @@ const peers = new Map(); // peerId -> { pc, pending: [] }
 
 roomBadge.textContent = ROOM;
 
+/* ---------- account ---------- */
+
+async function loadAccount() {
+  try {
+    const res = await fetch("/api/auth/me");
+    if (!res.ok) {
+      location.replace("/login.html");
+      return false;
+    }
+    const data = await res.json();
+    userChip.textContent = data.username;
+    userChip.classList.remove("hidden");
+    return true;
+  } catch {
+    location.replace("/login.html");
+    return false;
+  }
+}
+
+btnLogout.addEventListener("click", async () => {
+  try {
+    await fetch("/api/auth/logout", { method: "POST" });
+  } finally {
+    location.replace("/login.html");
+  }
+});
+
 /* ---------- UI helpers ---------- */
 
-function addMessage(text, className) {
+function addMessage(text, className, sender) {
   const el = document.createElement("div");
   el.className = `msg ${className || ""}`.trim();
-  el.textContent = text;
+  el.textContent = sender ? `${sender}: ${text}` : text;
   chatLog.appendChild(el);
   chatLog.scrollTop = chatLog.scrollHeight;
 }
@@ -125,7 +154,7 @@ async function handleMessage(event) {
         await handleCandidate(msg);
         break;
       case "chat":
-        addMessage(msg.text);
+        addMessage(msg.text, "", msg.sender);
         break;
     }
   } catch (err) {
@@ -133,7 +162,9 @@ async function handleMessage(event) {
   }
 }
 
-connect();
+loadAccount().then((signedIn) => {
+  if (signedIn) connect();
+});
 
 /* ---------- peer connections ---------- */
 
@@ -378,10 +409,101 @@ btnCopy.addEventListener("click", async () => {
 const canvas = document.getElementById("shared-canvas");
 const browserBar = document.getElementById("browser-bar");
 const browserUrl = document.getElementById("browser-url");
-const canvasCtx = canvas.getContext("2d");
+const browserAudio = document.getElementById("browser-audio");
+const btnMute = document.getElementById("btn-mute");
+const canvasCtx = canvas.getContext("2d", { alpha: false });
+
+const FRAME_KIND = 0x01;
+const AUDIO_KIND = 0x02;
 
 let browserSocket = null;
 let lastMove = 0;
+
+/* Decode only the newest frame so a slow decoder never builds a backlog. */
+let pendingFrame = null;
+let renderingFrame = false;
+
+function renderFrame() {
+  const frame = pendingFrame;
+  pendingFrame = null;
+  if (!frame) {
+    renderingFrame = false;
+    return;
+  }
+  createImageBitmap(new Blob([frame], { type: "image/jpeg" }))
+    .then((bitmap) => {
+      canvasCtx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      bitmap.close();
+    })
+    .catch(() => {})
+    .finally(() => {
+      if (pendingFrame) requestAnimationFrame(renderFrame);
+      else renderingFrame = false;
+    });
+}
+
+function queueFrame(buffer) {
+  pendingFrame = buffer;
+  if (!renderingFrame) {
+    renderingFrame = true;
+    requestAnimationFrame(renderFrame);
+  }
+}
+
+/* Audio arrives as a live WebM/Opus stream; a MediaSource decodes and plays it.
+   The source is rebuilt when the stream restarts, so timestamps stay sane. */
+let mediaSource = null;
+let audioBuffer = null;
+let audioQueue = [];
+
+function resetAudio() {
+  audioQueue = [];
+  audioBuffer = null;
+  if (mediaSource && mediaSource.readyState === "open") {
+    try { mediaSource.endOfStream(); } catch {}
+  }
+  mediaSource = null;
+  if (browserAudio.src) {
+    URL.revokeObjectURL(browserAudio.src);
+    browserAudio.removeAttribute("src");
+  }
+}
+
+function ensureAudio() {
+  if (mediaSource || typeof MediaSource === "undefined") return;
+  mediaSource = new MediaSource();
+  browserAudio.src = URL.createObjectURL(mediaSource);
+  mediaSource.addEventListener(
+    "sourceopen",
+    () => {
+      try {
+        audioBuffer = mediaSource.addSourceBuffer('audio/webm; codecs="opus"');
+        audioBuffer.addEventListener("updateend", flushAudio);
+        flushAudio();
+      } catch {
+        resetAudio();
+      }
+    },
+    { once: true }
+  );
+  browserAudio.play().catch(() => {});
+}
+
+function flushAudio() {
+  if (!audioBuffer || audioBuffer.updating || !audioQueue.length) return;
+  try {
+    audioBuffer.appendBuffer(audioQueue.shift());
+  } catch {
+    // Buffer overflow: drop the backlog and rejoin at the live edge.
+    resetAudio();
+  }
+}
+
+function queueAudio(buffer) {
+  ensureAudio();
+  audioQueue.push(new Uint8Array(buffer));
+  flushAudio();
+}
 
 function sendBrowser(payload) {
   if (browserSocket && browserSocket.readyState === WebSocket.OPEN) {
@@ -425,14 +547,16 @@ async function joinVirtualBrowser() {
       if (!opened) reject(new Error("the shared browser service is not reachable"));
       if (browserSocket === socket) {
         browserSocket = null;
+        resetAudio();
         addMessage("Shared browser stream closed.", "system");
       }
     });
-    socket.addEventListener("message", async (e) => {
+    socket.addEventListener("message", (e) => {
       if (typeof e.data === "string") return;
-      const bitmap = await createImageBitmap(new Blob([e.data], { type: "image/jpeg" }));
-      canvasCtx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      bitmap.close();
+      const bytes = new Uint8Array(e.data);
+      if (bytes[0] === AUDIO_KIND) queueAudio(e.data.slice(1));
+      else if (bytes[0] === FRAME_KIND) queueFrame(e.data.slice(1));
+      else queueFrame(e.data);
     });
 
     browserSocket = socket;
@@ -489,6 +613,8 @@ browserBar.addEventListener("submit", (e) => {
 
 btnBrowser.addEventListener("click", async () => {
   btnBrowser.disabled = true;
+  // Called straight from the click so autoplay is allowed for the audio stream.
+  ensureAudio();
   try {
     if (!browserSocket) await joinVirtualBrowser();
     showBrowserView(true);
@@ -501,6 +627,11 @@ btnBrowser.addEventListener("click", async () => {
   } finally {
     btnBrowser.disabled = false;
   }
+});
+
+btnMute.addEventListener("click", () => {
+  browserAudio.muted = !browserAudio.muted;
+  btnMute.textContent = browserAudio.muted ? "Sound: off" : "Sound: on";
 });
 
 updatePeerCount();

@@ -5,6 +5,11 @@ set -e
 #    A container restart keeps /tmp, so clear the previous run's lock and socket
 #    before starting Xvfb; otherwise it refuses the display and no frames flow.
 rm -f /tmp/.X99-lock /tmp/.X11-unix/X99
+# A brand-new container may not have the socket directory yet, and Xvfb cannot
+# create it as uid 1000. Creating it in /tmp (world-writable) avoids a failed
+# first start and the restart that follows.
+mkdir -p /tmp/.X11-unix 2>/dev/null || true
+chmod 1777 /tmp/.X11-unix 2>/dev/null || true
 Xvfb :99 -screen 0 1280x720x24 &
 for _ in $(seq 1 50); do
   if [ -S /tmp/.X11-unix/X99 ]; then
@@ -26,6 +31,12 @@ rm -rf "$HOME/.config/pulse"
 if pulseaudio -D --exit-idle-time=-1 --log-target=file:/tmp/pulseaudio.log; then
   pactl load-module module-null-sink sink_name=VirtualSink >/dev/null 2>&1 || true
   pactl set-default-sink VirtualSink >/dev/null 2>&1 || true
+  # Capture the browser's output from the sink's monitor. Keeping sink and
+  # monitor unsuspended means the streamer's ffmpeg never stalls waiting for
+  # audio to start.
+  pactl suspend-sink VirtualSink 0 >/dev/null 2>&1 || true
+  pactl set-default-source VirtualSink.monitor >/dev/null 2>&1 || true
+  pactl suspend-source VirtualSink.monitor 0 >/dev/null 2>&1 || true
 else
   echo "PulseAudio unavailable; shared browser runs without audio capture" >&2
 fi
@@ -46,6 +57,7 @@ dbus-run-session -- chromium-browser \
   --disable-dev-shm-usage \
   --disable-gpu \
   --disable-features=Vulkan,OptimizationGuideOnDeviceModel \
+  --autoplay-policy=no-user-gesture-required \
   --remote-debugging-port=9222 \
   --remote-allow-origins=* \
   --window-size=1280,720 \

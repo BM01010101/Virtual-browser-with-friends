@@ -32,6 +32,16 @@ body {
   justify-content: space-between;
 }
 
+.room-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#browser-audio {
+  display: none;
+}
+
 .brand {
   display: flex;
   align-items: center;
