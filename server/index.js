@@ -5,34 +5,51 @@ const path = require('path');
 
 const app = express();
 const server = http.createServer(app);
-const wss = new WebSocket.Server({ server });
+const wss = new WebSocket.Server({ noServer: true });
+const browserWss = new WebSocket.Server({ noServer: true });
 
 const PORT = process.env.PORT || 3000;
-const VIRTUAL_BROWSER_URL = process.env.VIRTUAL_BROWSER_URL || 'http://localhost:8080';
+const VIRTUAL_BROWSER_WS = process.env.VIRTUAL_BROWSER_WS || 'ws://localhost:8080/ws';
 
 app.use(express.json());
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
-// Proxy SDP offer/answer handshake to the virtual browser container
-app.post('/api/virtual-browser/offer', async (req, res) => {
-  try {
-    const response = await fetch(`${VIRTUAL_BROWSER_URL}/offer`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(req.body),
-    });
-    if (!response.ok) {
-      const errText = await response.text();
-      return res.status(response.status).json({ error: errText });
-    }
-    const data = await response.json();
-    res.json(data);
-  } catch (err) {
-    // Expected when the optional virtual-browser container is not deployed.
+// Bridge a viewer to the virtual browser's screencast/input socket.
+function bridgeBrowser(client) {
+  const upstream = new WebSocket(VIRTUAL_BROWSER_WS);
+  const pending = [];
+
+  upstream.on('open', () => {
+    for (const message of pending.splice(0)) upstream.send(message);
+  });
+  upstream.on('message', (data, isBinary) => {
+    if (client.readyState === WebSocket.OPEN) client.send(data, { binary: isBinary });
+  });
+
+  client.on('message', (data, isBinary) => {
+    if (upstream.readyState === WebSocket.OPEN) upstream.send(data, { binary: isBinary });
+    else if (upstream.readyState === WebSocket.CONNECTING) pending.push(data);
+  });
+
+  const closeBoth = () => {
+    try { client.close(); } catch {}
+    try { upstream.close(); } catch {}
+  };
+  upstream.on('close', closeBoth);
+  upstream.on('error', (err) => {
+    // Expected when the virtual-browser service is not running.
     console.warn('Virtual browser not available:', err.message);
-    res.status(502).json({
-      error: 'Virtual browser container unreachable. Ensure docker compose is running.',
-    });
+    closeBoth();
+  });
+  client.on('close', closeBoth);
+  client.on('error', closeBoth);
+}
+
+server.on('upgrade', (req, socket, head) => {
+  if (req.url.startsWith('/api/virtual-browser/ws')) {
+    browserWss.handleUpgrade(req, socket, head, bridgeBrowser);
+  } else {
+    wss.handleUpgrade(req, socket, head, (client) => wss.emit('connection', client, req));
   }
 });
 

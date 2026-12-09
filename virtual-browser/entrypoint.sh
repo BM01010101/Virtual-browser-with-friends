@@ -14,6 +14,8 @@ pactl set-default-sink VirtualSink
 chromium-browser \
   --no-sandbox \
   --disable-dev-shm-usage \
+  --remote-debugging-port=9222 \
+  --remote-allow-origins=* \
   --window-size=1280,720 \
   --window-position=0,0 \
   --start-maximized \

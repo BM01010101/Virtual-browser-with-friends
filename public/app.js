@@ -275,6 +275,9 @@ btnShare.addEventListener("click", async () => {
     await renegotiate(peerId);
   }
 
+  showBrowserView(false);
+  video.classList.remove("hidden");
+
   if (!remoteStream) {
     video.srcObject = screenStream;
     video.muted = true;
@@ -372,68 +375,127 @@ btnCopy.addEventListener("click", async () => {
 
 /* ---------- shared cloud browser ---------- */
 
-async function joinVirtualBrowser(videoEl) {
-  const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
-  const controlChannel = pc.createDataChannel("remote-control");
+const canvas = document.getElementById("shared-canvas");
+const browserBar = document.getElementById("browser-bar");
+const browserUrl = document.getElementById("browser-url");
+const canvasCtx = canvas.getContext("2d");
 
-  pc.addTransceiver("video", { direction: "recvonly" });
-  pc.addTransceiver("audio", { direction: "recvonly" });
+let browserSocket = null;
+let lastMove = 0;
 
-  pc.ontrack = (e) => {
-    if (e.track.kind === "video") {
-      videoEl.srcObject = e.streams[0] || new MediaStream([e.track]);
-      videoEl.muted = false;
-      videoEl.play().catch(() => {});
-    }
-  };
-
-  // Forward mouse & keyboard events to the cloud browser
-  videoEl.addEventListener("mousemove", (e) => {
-    if (controlChannel.readyState !== "open") return;
-    const rect = videoEl.getBoundingClientRect();
-    const x = ((e.clientX - rect.left) / rect.width) * 1280;
-    const y = ((e.clientY - rect.top) / rect.height) * 720;
-    controlChannel.send(JSON.stringify({ type: "mousemove", x, y }));
-  });
-
-  videoEl.addEventListener("click", () => {
-    if (controlChannel.readyState === "open") {
-      controlChannel.send(JSON.stringify({ type: "click" }));
-    }
-  });
-
-  window.addEventListener("keydown", (e) => {
-    if (document.activeElement.tagName === "INPUT") return;
-    if (controlChannel.readyState === "open") {
-      controlChannel.send(JSON.stringify({ type: "type", text: e.key }));
-    }
-  });
-
-  const offer = await pc.createOffer();
-  await pc.setLocalDescription(offer);
-
-  const res = await fetch("/api/virtual-browser/offer", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      sdp: pc.localDescription.sdp,
-      type: pc.localDescription.type,
-    }),
-  });
-  if (!res.ok) {
-    throw new Error("the shared browser service is not reachable");
+function sendBrowser(payload) {
+  if (browserSocket && browserSocket.readyState === WebSocket.OPEN) {
+    browserSocket.send(JSON.stringify(payload));
   }
-  const answer = await res.json();
-  await pc.setRemoteDescription(answer);
 }
+
+function browserPoint(e) {
+  // The canvas is letterboxed inside the stage, so map through the fitted box.
+  const rect = canvas.getBoundingClientRect();
+  const scale = Math.min(rect.width / canvas.width, rect.height / canvas.height);
+  const offsetX = (rect.width - canvas.width * scale) / 2;
+  const offsetY = (rect.height - canvas.height * scale) / 2;
+  return {
+    x: Math.round((e.clientX - rect.left - offsetX) / scale),
+    y: Math.round((e.clientY - rect.top - offsetY) / scale),
+  };
+}
+
+function showBrowserView(show) {
+  canvas.classList.toggle("hidden", !show);
+  browserBar.classList.toggle("hidden", !show);
+  if (!show) video.classList.remove("interactive");
+}
+
+async function joinVirtualBrowser() {
+  await new Promise((resolve, reject) => {
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    const socket = new WebSocket(`${proto}//${location.host}/api/virtual-browser/ws`);
+    socket.binaryType = "arraybuffer";
+    let opened = false;
+
+    socket.addEventListener("open", () => {
+      opened = true;
+      resolve();
+    });
+    socket.addEventListener("error", () => {
+      if (!opened) reject(new Error("the shared browser service is not reachable"));
+    });
+    socket.addEventListener("close", () => {
+      if (!opened) reject(new Error("the shared browser service is not reachable"));
+      if (browserSocket === socket) {
+        browserSocket = null;
+        addMessage("Shared browser stream closed.", "system");
+      }
+    });
+    socket.addEventListener("message", async (e) => {
+      if (typeof e.data === "string") return;
+      const bitmap = await createImageBitmap(new Blob([e.data], { type: "image/jpeg" }));
+      canvasCtx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      bitmap.close();
+    });
+
+    browserSocket = socket;
+  });
+}
+
+// Pointer and keyboard input for the shared browser
+canvas.addEventListener("mousemove", (e) => {
+  const now = Date.now();
+  if (now - lastMove < 45) return;
+  lastMove = now;
+  const p = browserPoint(e);
+  sendBrowser({ type: "move", x: p.x, y: p.y });
+});
+
+canvas.addEventListener("mousedown", (e) => {
+  const p = browserPoint(e);
+  canvas.focus();
+  sendBrowser({ type: "click", x: p.x, y: p.y, button: e.button === 2 ? "right" : "left" });
+});
+
+canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+
+canvas.addEventListener(
+  "wheel",
+  (e) => {
+    e.preventDefault();
+    sendBrowser({ type: "wheel", dy: e.deltaY });
+  },
+  { passive: false }
+);
+
+canvas.addEventListener("keydown", (e) => {
+  if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    sendBrowser({ type: "text", text: e.key });
+    e.preventDefault();
+    return;
+  }
+  if (e.key.length === 1) {
+    sendBrowser({ type: "key", key: e.key, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey });
+    e.preventDefault();
+    return;
+  }
+  sendBrowser({ type: "key", key: e.key, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey });
+  if (["Tab", "Backspace", "Enter", " "].includes(e.key)) e.preventDefault();
+});
+
+browserBar.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const url = browserUrl.value.trim();
+  if (!url) return;
+  sendBrowser({ type: "navigate", url });
+});
 
 btnBrowser.addEventListener("click", async () => {
   btnBrowser.disabled = true;
   try {
-    await joinVirtualBrowser(video);
-    video.classList.add("interactive");
+    if (!browserSocket) await joinVirtualBrowser();
+    showBrowserView(true);
+    video.classList.add("hidden");
     setPlaceholder(false);
     setMode("Shared cloud browser");
+    canvas.focus();
   } catch (err) {
     addMessage(`Could not launch the shared browser: ${err.message}.`, "system");
   } finally {

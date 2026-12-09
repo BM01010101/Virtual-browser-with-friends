@@ -22,6 +22,11 @@
 
       <div id="screen-container">
         <video id="shared-screen" autoplay playsinline></video>
+        <canvas id="shared-canvas" class="hidden" width="1280" height="720" tabindex="0"></canvas>
+        <form id="browser-bar" class="hidden">
+          <input id="browser-url" placeholder="Enter a URL…" autocomplete="off" spellcheck="false" />
+          <button type="submit">Go</button>
+        </form>
         <div id="placeholder">
           <h2>Nothing is streaming yet</h2>
           <p>Share your screen with system audio, or launch the shared cloud browser for everyone to control together.</p>
