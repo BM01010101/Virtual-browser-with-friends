@@ -53,7 +53,13 @@ async def navigate(url):
         async with ClientSession() as session:
             async with session.get(f"{CDP_URL}/json", timeout=4) as resp:
                 targets = await resp.json()
-            page = next((t for t in targets if t.get("type") == "page"), None)
+            pages = [t for t in targets if t.get("type") == "page"]
+            # Prefer the visible web page: Chromium also keeps a chrome://newtab
+            # target around, and navigating that one changes nothing on screen.
+            page = next(
+                (t for t in pages if str(t.get("url", "")).startswith(("http://", "https://"))),
+                pages[0] if pages else None,
+            )
             if not page:
                 return
             async with session.ws_connect(page["webSocketDebuggerUrl"], timeout=4) as ws:
